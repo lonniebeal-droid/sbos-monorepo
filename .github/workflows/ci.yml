@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, ju-sbos-manual-payment-routing-ci-20261230]
   pull_request:
     branches: [main]
 
