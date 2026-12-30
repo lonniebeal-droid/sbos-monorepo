@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PaymentsService } from './payments.service';
 import { PaymentMethodDto } from './dto/invoice.dto';
 import type { AuditService } from '../../audit/audit.service';
+import type { ManualPaymentProvider } from '../../payments/manual-payment.provider';
 import type { PaymentProvider } from '../../payments/payment-provider.interface';
 import type { PrismaService } from '../../prisma/prisma.service';
 
@@ -53,7 +54,14 @@ function makeService(overrides?: {
     ...overrides?.provider,
   } as unknown as PaymentProvider;
 
-  return { service: new PaymentsService(prisma, audit, provider), prisma, audit, provider };
+  const manual = {
+    provider: 'manual',
+    charge: vi.fn().mockResolvedValue({
+      processorRef: 'manual_ref', status: 'SUCCEEDED', provider: 'manual',
+    }),
+    refund: vi.fn(),
+  } as unknown as ManualPaymentProvider;
+  return { service: new PaymentsService(prisma, audit, provider, manual), prisma, audit, provider, manual };
 }
 
 const baseDto = {
@@ -266,7 +274,7 @@ const ownershipBaseDto = {
 
 describe('PaymentsService.record — tenant ownership before charge', () => {
   it('rejects when claimId is not in the actor organization; no charge and no create', async () => {
-    const { service, prisma, provider } = makeService({
+    const { service, prisma, provider, manual } = makeService({
       prisma: {
         client: { findFirst: vi.fn().mockResolvedValue({ id: 'c1' }) },
         claim: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -282,6 +290,7 @@ describe('PaymentsService.record — tenant ownership before charge', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(provider.charge).not.toHaveBeenCalled();
+    expect(manual.charge).not.toHaveBeenCalled();
     expect(prisma.payment.create).not.toHaveBeenCalled();
     expect(prisma.claim.findFirst).toHaveBeenCalledWith({
       where: { id: 'clm-other', organizationId: 'org1' },
@@ -290,7 +299,7 @@ describe('PaymentsService.record — tenant ownership before charge', () => {
   });
 
   it('rejects when clientId is not in org; no charge and no create', async () => {
-    const { service, prisma, provider } = makeService({
+    const { service, prisma, provider, manual } = makeService({
       prisma: {
         client: { findFirst: vi.fn().mockResolvedValue(null) },
         payment: { create: vi.fn() },
@@ -301,11 +310,12 @@ describe('PaymentsService.record — tenant ownership before charge', () => {
       NotFoundException,
     );
     expect(provider.charge).not.toHaveBeenCalled();
+    expect(manual.charge).not.toHaveBeenCalled();
     expect(prisma.payment.create).not.toHaveBeenCalled();
   });
 
   it('rejects when invoiceId is not in org; no charge and no create', async () => {
-    const { service, prisma, provider } = makeService({
+    const { service, prisma, provider, manual } = makeService({
       prisma: {
         client: { findFirst: vi.fn().mockResolvedValue({ id: 'c1' }) },
         invoice: { findFirst: vi.fn().mockResolvedValue(null) },
@@ -320,6 +330,7 @@ describe('PaymentsService.record — tenant ownership before charge', () => {
       } as never),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(provider.charge).not.toHaveBeenCalled();
+    expect(manual.charge).not.toHaveBeenCalled();
     expect(prisma.payment.create).not.toHaveBeenCalled();
   });
 
@@ -331,7 +342,7 @@ describe('PaymentsService.record — tenant ownership before charge', () => {
       total: 100,
       status: 'OPEN',
     };
-    const { service, prisma, provider, audit } = makeService({
+    const { service, prisma, provider, audit, manual } = makeService({
       prisma: {
         client: { findFirst: vi.fn().mockResolvedValue({ id: 'c1' }) },
         invoice: {
@@ -349,10 +360,36 @@ describe('PaymentsService.record — tenant ownership before charge', () => {
       claimId: 'clm1',
     } as never);
 
-    expect(provider.charge).toHaveBeenCalled();
+    expect(provider.charge).not.toHaveBeenCalled();
+    expect(manual.charge).toHaveBeenCalledOnce();
     expect(prisma.payment.create).toHaveBeenCalled();
     expect(prisma.invoice.update).toHaveBeenCalled();
     expect(audit.record).toHaveBeenCalled();
     expect(result).toBe(created);
   });
+});
+
+
+describe('PaymentsService.record — manual payment routing', () => {
+  it.each([PaymentMethodDto.CASH, PaymentMethodDto.CHECK, PaymentMethodDto.ADJUSTMENT])(
+    'records %s without calling the configured external provider',
+    async (method) => {
+      const { service, provider, manual, prisma, audit } = makeService();
+      const result = await service.record('org1', 'actor1', { ...baseDto, method, invoiceId: 'inv1' });
+      expect(provider.charge).not.toHaveBeenCalled();
+      expect(manual.charge).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({ status: PaymentStatus.SUCCEEDED, processorRef: 'manual_ref', method });
+      expect(prisma.invoice.update).toHaveBeenCalledOnce();
+      expect(audit.record).toHaveBeenCalledOnce();
+    },
+  );
+  it.each([PaymentMethodDto.CARD, PaymentMethodDto.ACH])(
+    'continues routing %s to the configured provider',
+    async (method) => {
+      const { service, provider, manual } = makeService();
+      await service.record('org1', 'actor1', { ...baseDto, method });
+      expect(provider.charge).toHaveBeenCalledOnce();
+      expect(manual.charge).not.toHaveBeenCalled();
+    },
+  );
 });

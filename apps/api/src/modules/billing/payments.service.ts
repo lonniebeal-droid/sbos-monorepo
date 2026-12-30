@@ -13,7 +13,8 @@ import {
   PAYMENT_PROVIDER,
   type PaymentProvider,
 } from '../../payments/payment-provider.interface';
-import { RecordPaymentDto } from './dto/invoice.dto';
+import { ManualPaymentProvider } from '../../payments/manual-payment.provider';
+import { RecordPaymentDto, PaymentMethodDto } from './dto/invoice.dto';
 
 @Injectable()
 export class PaymentsService {
@@ -21,6 +22,7 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+    private readonly manualProvider: ManualPaymentProvider,
   ) {}
 
   /**
@@ -85,7 +87,11 @@ export class PaymentsService {
     }
 
     // Card/ACH route through the provider; cash/check/adjustment are manual.
-    const charge = await this.provider.charge({
+    const manual =
+      dto.method === PaymentMethodDto.CASH ||
+      dto.method === PaymentMethodDto.CHECK ||
+      dto.method === PaymentMethodDto.ADJUSTMENT;
+    const charge = await (manual ? this.manualProvider : this.provider).charge({
       organizationId,
       amount: dto.amount,
       reference: dto.reference,

@@ -35,6 +35,6 @@ import {
       },
     },
   ],
-  exports: [PAYMENT_PROVIDER],
+  exports: [PAYMENT_PROVIDER, ManualPaymentProvider],
 })
 export class PaymentsModule {}

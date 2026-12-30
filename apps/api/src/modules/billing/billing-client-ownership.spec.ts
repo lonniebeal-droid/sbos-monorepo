@@ -35,7 +35,8 @@ describe('Billing client ownership guards', () => {
     };
     const audit = { record: vi.fn() };
     const provider = { charge: vi.fn() };
-    const service = new PaymentsService(prisma as never, audit as never, provider as never);
+    const manual = { charge: vi.fn() };
+    const service = new PaymentsService(prisma as never, audit as never, provider as never, manual as never);
 
     await expect(service.record('org-a', 'actor-1', {
       clientId: 'client-b', method: PaymentMethodDto.CARD, amount: 25,
@@ -46,6 +47,7 @@ describe('Billing client ownership guards', () => {
       select: { id: true },
     });
     expect(provider.charge).not.toHaveBeenCalled();
+    expect(manual.charge).not.toHaveBeenCalled();
     expect(prisma.payment.create).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
   });
