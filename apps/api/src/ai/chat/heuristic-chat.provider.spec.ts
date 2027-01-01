@@ -81,7 +81,9 @@ describe('HeuristicChatProvider', () => {
         messages: [userMsg("I'm a new client and want to register")],
       });
 
-      expect(result.content).toContain('Welcome! I can start your intake');
+      expect(result.content).toContain('Welcome! I can help you get started with intake');
+      expect(result.content).toContain('approved secure intake process');
+      expect(result.content).not.toContain('may I have your full name and date of birth');
     });
 
     it('falls back to a generic prompt for anything else', async () => {
@@ -236,4 +238,28 @@ describe('HeuristicChatProvider', () => {
       expect(result.content).not.toContain('a'.repeat(278));
     });
   });
+  describe('RECEPTIONIST/SCHEDULING truthful offline boundary', () => {
+    const reply = async (content: string, kind: 'RECEPTIONIST' | 'SCHEDULING' = 'RECEPTIONIST') =>
+      (await provider.generateReply({ kind, systemPrompt: 'synthetic test', messages: [userMsg(content)] })).content;
+
+    it('acknowledges a hold without ending or changing the call', async () => {
+      expect(await reply('Please hold, one moment')).toContain('take your time');
+    });
+    it('identifies the automated assistant when asked directly', async () => {
+      expect(await reply('Are you a real person?')).toContain('automated receptionist');
+    });
+    it('respects declined callback consent', async () => {
+      expect(await reply("Please don't call me back")).toContain('will not arrange a callback');
+    });
+    it('does not claim an offline callback was dispatched', async () => {
+      expect(await reply('Please call me back')).toContain('cannot send or schedule one');
+    });
+    it('does not claim an appointment or change was made', async () => {
+      expect(await reply('Book an appointment')).toContain('cannot book an appointment');
+      expect(await reply('Cancel my appointment')).toContain('cannot cancel or reschedule');
+      expect(await reply('Cancel Tuesday visit', 'SCHEDULING')).toContain('cannot change or cancel');
+      expect(await reply('Tuesday at 3pm', 'SCHEDULING')).toContain('cannot reserve an appointment');
+    });
+  });
+
 });
